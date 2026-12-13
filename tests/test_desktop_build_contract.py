@@ -36,6 +36,20 @@ class DesktopBuildTests(unittest.TestCase):
             self.assertNotIn('bundle-manifest.json', manifest['files'])
             self.assertFalse(any('direct_url' in name for name in manifest['files']))
 
+    def test_build_rejects_an_old_python_before_packaging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with (
+                patch.object(build, 'ROOT', root),
+                patch.object(build.platform, 'python_version', return_value='3.14.10'),
+                patch.object(build.platform, 'python_implementation', return_value='CPython'),
+                patch.object(build.subprocess, 'run') as run,
+            ):
+                with self.assertRaisesRegex(ValueError, '3.14.11'):
+                    build.build()
+                run.assert_not_called()
+                self.assertFalse((root / 'build').exists())
+
     def test_build_orchestrates_each_platform_and_archives_the_exact_bundle(self):
         for system in ('Linux', 'Darwin', 'Windows'):
             with self.subTest(system=system), tempfile.TemporaryDirectory() as temporary:
@@ -52,6 +66,8 @@ class DesktopBuildTests(unittest.TestCase):
                         Path(command[-1]).write_bytes(b'synthetic mac archive')
                     return SimpleNamespace(returncode=0)
                 with patch.object(build, 'ROOT', root), patch.object(build.platform, 'system', return_value=system), \
+                        patch.object(build.platform, 'python_version', return_value='3.14.11'), \
+                        patch.object(build.platform, 'python_implementation', return_value='CPython'), \
                         patch.object(build, 'notices'), patch.object(build, '_linux_input_flags', return_value=[]), \
                         patch('bundle_iperf.build'), patch.object(build.subprocess, 'run', side_effect=run), \
                         patch.dict(build.os.environ, {'SOURCE_REVISION': ''}):

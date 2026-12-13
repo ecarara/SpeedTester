@@ -7,7 +7,7 @@ import re
 
 CLIENT_VERSION = "0.3.0.dev21"
 BUILD_REVISION = "source"
-RELEASE_VERSION = "0.4.55"
+RELEASE_VERSION = "0.4.56"
 
 
 def set_build_revision(value):

@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 
+from check_embedded_python import check as check_python_security
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -101,6 +103,7 @@ def _archive_bundle(output, bundle, version, system):
 
 
 def build(smoke=True):
+    check_python_security(platform.python_version(), platform.python_implementation())
     output = ROOT / "dist/desktop"
     work = ROOT / "build/desktop"
     work.mkdir(parents=True, exist_ok=True)

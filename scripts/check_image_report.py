@@ -10,13 +10,7 @@ from pathlib import Path
 # Reviewed, temporary risk acceptances. Each entry must name the upstream fix
 # that removes it; after "expires" the exemption is ignored on purpose, so it
 # cannot silently outlive the planned update.
-EXEMPTIONS = {
-    'CVE-2026-119170': {
-        'package': 'python',
-        'expires': '2026-12-08',
-        'reason': 'Python 3.14.11 fixes the FIPS hashlib regression; no official image ships it yet (PEP 745 schedules 3.14.11 for 2026-12-01).',
-    },
-}
+EXEMPTIONS = {}
 
 
 def _exemption(match, today):

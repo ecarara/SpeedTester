@@ -3,6 +3,8 @@
 
 """Deterministic regression tests for API, restart recovery and audit evidence."""
 import json
+import csv
+import io
 from contextlib import closing
 import os
 import sqlite3
@@ -70,6 +72,19 @@ class IntegrationTests(IntegrationFixture):
         csv = self.client.get('/api/export?format=csv&runner=iperf3').text
         self.assertEqual(len(csv.strip().splitlines()), 8)
         self.assertEqual(len(self.client.get('/api/export?format=json&runner=iperf3').json()), 7)
+
+    def test_csv_export_quotes_formula_like_fields_without_changing_json(self):
+        values = ['=1+1', '+1', '-1', '@name', '\tfield', '\rfield', '\nfield',
+                  '  =1+1', '\t +1', 'normal', '  normal']
+        self.store.add_samples([
+            Sample('2026-10-01T12:00:00Z', runner='iperf3', isp=value)
+            for value in values
+        ])
+        json_rows = self.client.get('/api/export?format=json').json()
+        csv_rows = list(csv.DictReader(io.StringIO(self.client.get('/api/export?format=csv').text)))
+        self.assertEqual([row['isp'] for row in json_rows], values)
+        self.assertEqual([row['isp'] for row in csv_rows],
+                         ["'" + value for value in values[:9]] + values[9:])
 
     def test_network_map_aggregates_operator_city_country_without_public_ip(self):
         self.store.add_samples([

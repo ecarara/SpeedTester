@@ -38,7 +38,7 @@ class IntegrationFixture(unittest.TestCase):
         self.settings_patch = patch.object(server, 'settings', self.settings)
         self.store_patch.start(); self.settings_patch.start()
         self.addCleanup(self.store_patch.stop); self.addCleanup(self.settings_patch.stop)
-        self.client = TestClient(server.app)
+        self.client = TestClient(server.app, base_url='http://127.0.0.1')
         self.addCleanup(self.client.close)
 
     def add_many(self, count=1007):

@@ -41,6 +41,34 @@ class AccessTests(IntegrationFixture):
         self.assertEqual(response.headers['location'], '/')
         self.assertFalse(self.client.get('/api/auth/session').json()['login_required'])
 
+    def test_local_mode_restricts_raw_host_before_session_lookup(self):
+        server.settings = replace(self.settings, api_require_login=False)
+        for host in ('localhost', 'LOCALHOST:8000', '127.0.0.1:65535', '[::1]:1234'):
+            with self.subTest(host=host):
+                self.assertEqual(self.client.get('/api/samples', headers={'Host': host}).status_code, 200)
+        for host in ('external.example', 'localhost.evil.example', '127.0.0.2',
+                     'localhost:0', 'localhost:65536', 'localhost:', 'localhost:80,evil.example'):
+            with self.subTest(host=host), patch.object(auth, 'principal') as principal:
+                response = self.client.get('/api/samples', headers={'Host': host})
+                self.assertEqual(response.status_code, 400)
+                principal.assert_not_called()
+        with patch.object(auth, 'principal') as principal:
+            response = self.client.get('/api/samples', headers=[('Host', 'localhost'), ('Host', 'external.example')])
+            self.assertEqual(response.status_code, 400)
+            principal.assert_not_called()
+
+    def test_authenticated_mode_accepts_proxy_host_and_rate_limit_precedes_session_lookup(self):
+        server.settings = replace(server.settings, api_rate_limit_per_minute=1)
+        server._rate_limit_buckets.clear()
+        with patch.object(auth, 'principal', return_value=None) as principal:
+            response = self.client.get('/api/samples', headers={'Host': 'example.org'})
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(principal.call_count, 1)
+            response = self.client.get('/api/samples', headers={'Host': 'example.org'})
+            self.assertEqual(response.status_code, 429)
+            self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            self.assertEqual(principal.call_count, 1)
+
     def test_viewer_reads_and_exports_but_cannot_write_even_with_valid_csrf(self):
         csrf = self.sign_in('viewer','viewer-password-example')
         self.assertEqual(self.client.get('/api/export').status_code, 200)

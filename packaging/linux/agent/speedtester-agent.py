@@ -83,21 +83,36 @@ def write_user_control(key):
     if not user or user == "root":
         return
     entry = pwd.getpwnam(user)
-    home = Path(entry.pw_dir)
+    if entry.pw_uid == 0 or entry.pw_gid == 0:
+        raise ValueError("usuário de controle inválido")
+    subprocess.run(
+        [sys.executable, "-I", __file__, "--write-user-control", entry.pw_dir],
+        input=key,
+        text=True,
+        check=True,
+        user=entry.pw_uid,
+        group=entry.pw_gid,
+        extra_groups=[],
+    )
+
+
+def _write_user_control_file(home, key):
+    if os.geteuid() == 0:
+        raise PermissionError("gravação de controle não pode executar como root")
+    home = Path(home)
     config = home / ".config" / "cararalab"
     directory = config / "speedtester-client"
-    for parent in (config, directory):
-        parent.mkdir(parents=True, exist_ok=True)
-        os.chown(parent, entry.pw_uid, entry.pw_gid)
+    directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
     target = directory / "control.json"
-    descriptor = os.open(
-        target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600
-    )
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        json.dump({"format": 1, "key": key}, stream)
-        stream.write("\n")
-    os.chown(target, entry.pw_uid, entry.pw_gid)
+    descriptor, temporary = tempfile.mkstemp(prefix=".control-", dir=directory)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump({"format": 1, "key": key}, stream)
+            stream.write("\n")
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def enable(repair=False):
@@ -157,6 +172,9 @@ def status():
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else "status"
     try:
+        if command == "--write-user-control" and len(sys.argv) == 3:
+            _write_user_control_file(sys.argv[2], sys.stdin.read())
+            return 0
         if command == "enable":
             return enable()
         if command == "repair":

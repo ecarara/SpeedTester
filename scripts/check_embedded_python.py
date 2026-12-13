@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Edson Angelo Carara
-"""Reject embedded Python runtimes lacking the CVE-2026-115557 fix."""
+"""Reject embedded Python runtimes lacking the CPython 3.14.11 security fixes."""
 import json
 import re
 import subprocess
@@ -10,8 +10,8 @@ import sys
 
 def check(version, implementation):
     match = re.fullmatch(r"3\.14\.(\d+)", version)
-    if implementation != "CPython" or not match or int(match.group(1)) < 10:
-        raise ValueError("embedded runtime requires CPython 3.14.10 or newer in the 3.14 series")
+    if implementation != "CPython" or not match or int(match.group(1)) < 11:
+        raise ValueError("embedded runtime requires CPython 3.14.11 or newer in the 3.14 series")
 
 
 def main():

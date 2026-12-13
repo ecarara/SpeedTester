@@ -2,14 +2,17 @@
 # Copyright (C) 2026 Edson Angelo Carara
 """Contract for the opt-in speedtester-agent package lifecycle."""
 
+import hashlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -78,6 +81,32 @@ class AgentPackageTests(unittest.TestCase):
             ],
         )
         self.assertFalse((self.state / "disabled").exists())
+
+    def test_user_control_writer_drops_privileges_before_using_home(self):
+        entry = SimpleNamespace(pw_dir=str(self.base), pw_uid=1234, pw_gid=1235)
+        with patch.dict(os.environ, {'SUDO_USER': 'participant'}), \
+             patch.object(self.agent.pwd, 'getpwnam', return_value=entry), \
+             patch.object(self.agent.subprocess, 'run') as run:
+            self.agent.write_user_control('synthetic-key')
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][-2:], ['--write-user-control', str(self.base)])
+        self.assertEqual(args[0][1], '-I')
+        self.assertEqual(kwargs['input'], 'synthetic-key')
+        self.assertEqual((kwargs['user'], kwargs['group'], kwargs['extra_groups']), (1234, 1235, []))
+        self.assertTrue(kwargs['check'])
+
+    def test_user_control_atomic_replace_preserves_hardlink_and_is_private(self):
+        directory = self.base / '.config/cararalab/speedtester-client'
+        directory.mkdir(parents=True)
+        outside = self.base / 'outside'
+        outside.write_text('original')
+        os.link(outside, directory / 'control.json')
+        self.agent._write_user_control_file(self.base, 'synthetic-key')
+        target = directory / 'control.json'
+        self.assertEqual(outside.read_text(), 'original')
+        self.assertEqual(json.loads(target.read_text()), {'format': 1, 'key': 'synthetic-key'})
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
 
     def test_enable_of_existing_installation_repairs_with_its_key(self):
         key = "a" * 64
@@ -151,6 +180,18 @@ class AgentPackagingTests(unittest.TestCase):
         self.assertNotIn("repair", install)
         self.assertIn("speedtester-agent repair", upgrade)
         self.assertNotIn("systemctl", script)
+
+    def test_package_checksums_match_local_sources(self):
+        build = (AGENT / "PKGBUILD").read_text()
+        declaration = re.search(r"^sha256sums=\(([^)]*)\)", build, re.MULTILINE)
+        self.assertIsNotNone(declaration)
+        checksums = re.findall(r"'([0-9a-f]{64})'", declaration.group(1))
+        self.assertEqual(len(checksums), 3)
+        for name, checksum in zip(
+            ("speedtester-agent.py", "speedtester-agent.install"), checksums[1:], strict=True
+        ):
+            with self.subTest(source=name):
+                self.assertEqual(hashlib.sha256((AGENT / name).read_bytes()).hexdigest(), checksum)
 
     def test_package_ships_the_frozen_bundle_without_precreating_the_service(self):
         build = (AGENT / "PKGBUILD").read_text()

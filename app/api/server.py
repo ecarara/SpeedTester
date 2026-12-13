@@ -19,6 +19,7 @@ import csv
 import json
 import io
 import os
+import re
 import time
 from collections import defaultdict, deque
 from threading import Lock
@@ -74,31 +75,6 @@ except Exception:  # pragma: no cover - defensive
 
 
 @app.middleware("http")
-async def api_rate_limit(request: Request, call_next):
-    """Bound unauthenticated API abuse in this single-process service."""
-    if request.url.path.startswith("/api/"):
-        now = time.monotonic()
-        client = request.client.host if request.client else "unknown"
-        with _rate_limit_lock:
-            if not allow_request(_rate_limit_buckets, client, now,
-                                 settings.api_rate_limit_per_minute,
-                                 settings.api_rate_limit_max_clients):
-                return JSONResponse(
-                    {"detail": "rate limit exceeded"},
-                    status_code=429,
-                    headers={"Retry-After": "60"},
-                )
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "no-referrer")
-    response.headers.setdefault(
-        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
-    )
-    return response
-
-
-@app.middleware("http")
 async def session_access(request: Request, call_next):
     identity = auth.principal(request, settings, store)
     request.state.identity = identity
@@ -117,6 +93,37 @@ async def session_access(request: Request, call_next):
     response = await call_next(request)
     if protected or path.startswith('/api/auth/'):
         response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.middleware("http")
+async def api_rate_limit(request: Request, call_next):
+    """Bound unauthenticated API abuse in this single-process service."""
+    if not settings.api_require_login:
+        hosts = [value for name, value in request.scope['headers'] if name.lower() == b'host']
+        match = re.fullmatch(rb'(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?',
+                             hosts[0], re.IGNORECASE) if len(hosts) == 1 else None
+        if not match or (match.group(1) and not 1 <= int(match.group(1)) <= 65535):
+            return JSONResponse({'detail': 'invalid local host'}, status_code=400)
+    if request.url.path.startswith("/api/"):
+        now = time.monotonic()
+        client = request.client.host if request.client else "unknown"
+        with _rate_limit_lock:
+            if not allow_request(_rate_limit_buckets, client, now,
+                                 settings.api_rate_limit_per_minute,
+                                 settings.api_rate_limit_max_clients):
+                return JSONResponse(
+                    {"detail": "rate limit exceeded"},
+                    status_code=429,
+                    headers={"Retry-After": "60", "Cache-Control": "no-store"},
+                )
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
     return response
 
 
@@ -372,7 +379,9 @@ def _json_export(filters, ceiling):
 
 
 def _csv_escape(value):
-    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+    if isinstance(value, str) and (
+        value.startswith(('\t', '\r', '\n')) or value.lstrip().startswith(FORMULA_PREFIXES)
+    ):
         return "'" + value
     return value
 

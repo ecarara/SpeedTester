@@ -21,9 +21,7 @@ Exceções são pontuais, nomeadas e temporárias. Cada entrada em `EXEMPTIONS`
 declara o pacote, a correção upstream que a remove e uma data-limite; depois
 dessa data o gate ignora a exceção de propósito, então ela não pode sobreviver
 ao conserto. O resumo do CI lista as exceções aplicadas e as expiradas. A
-primeira entrada cobre apenas `CVE-2026-119170` em `python`, enquanto nenhuma
-imagem oficial traz o 3.14.11 (PEP 745: 2026-12-01); ela deve ser removida
-assim que o digest da imagem for atualizado.
+exceção de `CVE-2026-119170` foi retirada com a adoção da imagem Python 3.14.11.
 
 O Conftest exige filesystem somente leitura, limites de memória/CPU/processos,
 `no-new-privileges`, descarte de capabilities e UID 10001 na API e collector.

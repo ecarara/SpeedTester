@@ -70,10 +70,9 @@ def release_source(root, sha):
     release.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=release.parent) as temporary:
         archive = Path(temporary)/'source.tar.gz'
-        with urllib.request.urlopen(GITHUB_REPOS+REPO+'/tarball/'+sha, timeout=60) as response:
-            with archive.open('wb') as output:
-                while block := response.read(1024*1024):
-                    output.write(block)
+        with urllib.request.urlopen(GITHUB_REPOS+REPO+'/tarball/'+sha, timeout=60) as response, archive.open('wb') as output:
+            while block := response.read(1024*1024):
+                output.write(block)
         extracted = Path(temporary)/'source'
         extracted.mkdir()
         with tarfile.open(archive) as source:

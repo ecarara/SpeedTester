@@ -217,8 +217,9 @@ class RunnerBusyTests(unittest.TestCase):
         import sys
         runner = IperfRunner("target.example")
         command = [sys.executable, "-c", "import sys;sys.stderr.write('the server is busy running a test');sys.exit(1)"]
+        deadline = time.monotonic() + 10
         with self.assertRaisesRegex(RuntimeError, "iperf_busy"):
-            runner._capture(command, time.monotonic() + 10, 1000)
+            runner._capture(command, deadline, 1000)
 
     def test_public_capture_retries_once_before_reporting_busy(self):
         runner = IperfRunner("target.example")
@@ -226,8 +227,9 @@ class RunnerBusyTests(unittest.TestCase):
             patch.object(runner, "_capture", side_effect=RuntimeError("iperf_busy")) as capture,
             patch.object(runner, "_pause"),
         ):
+            deadline = time.monotonic() + 30
             with self.assertRaisesRegex(RuntimeError, "iperf_busy"):
-                runner._capture_public(["iperf3"], time.monotonic() + 30, 30000)
+                runner._capture_public(["iperf3"], deadline, 30000)
         self.assertEqual(capture.call_count, 2)
 
 
@@ -241,8 +243,9 @@ class AgentBusyTests(unittest.TestCase):
         ) or "attempt"
         def execute(grant):
             raise RuntimeError("iperf_busy")
+        grant = SimpleNamespace(attempt_id="a")
         with self.assertRaises(ProtocolError) as raised:
-            agent._measure(SimpleNamespace(attempt_id="a"), execute)
+            agent._measure(grant, execute)
         self.assertEqual(raised.exception.code, "target_busy")
         self.assertTrue(recorded["failure"])
         self.assertTrue(all(value is None for value in recorded["values"].values()))

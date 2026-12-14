@@ -24,6 +24,14 @@ def _exemption(match, today):
     return entry
 
 
+def _blocking(vulnerability):
+    severity = vulnerability['severity']
+    fix = vulnerability.get('fix', {})
+    return severity == 'Critical' or (
+        severity == 'High' and fix.get('state') == 'fixed' and fix.get('versions')
+    )
+
+
 def check_report(path, today=None):
     data = json.loads(path.read_text())
     if not isinstance(data.get('matches'), list) or not data.get('descriptor', {}).get('db', {}).get('status'):
@@ -33,9 +41,7 @@ def check_report(path, today=None):
     blocking, exemptions, expired = [], [], []
     for match in data['matches']:
         vulnerability = match['vulnerability']
-        severity = vulnerability['severity']
-        fix = vulnerability.get('fix', {})
-        if severity == 'Critical' or (severity == 'High' and fix.get('state') == 'fixed' and fix.get('versions')):
+        if _blocking(vulnerability):
             entry = _exemption(match, today or date.today())
             if entry:
                 exemptions.append({'id': vulnerability['id'], 'expires': entry['expires'], 'reason': entry['reason']})

@@ -157,9 +157,8 @@ def main():
             cipher=object.__new__(EncryptedQueue)
             cipher.key=(directory/'storage.key').read_bytes()
             evidence=cipher.seal({'id':'synthetic-ci-record','metric':123},'synthetic-ci-record:ci-evidence')
-            with closing(sqlite3.connect(directory/'index.sqlite')) as db:
-                with db:
-                    db.execute('INSERT INTO entries(id,ciphertext,destination) VALUES(?,?,?)',('synthetic-ci-record',evidence,'ci-evidence'))
+            with closing(sqlite3.connect(directory/'index.sqlite')) as db, db:
+                db.execute('INSERT INTO entries(id,ciphertext,destination) VALUES(?,?,?)',('synthetic-ci-record',evidence,'ci-evidence'))
             evidence_hash=hashlib.sha256(evidence).hexdigest()
             key_hash=digest(directory/'storage.key');bootstrap_hash=digest(layout.state/'service.json')
             check_state = partial(_fixture_check_state, layout, evidence_hash, key_hash, bootstrap_hash)

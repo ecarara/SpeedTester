@@ -101,7 +101,7 @@ async def api_rate_limit(request: Request, call_next):
     """Bound unauthenticated API abuse in this single-process service."""
     if not settings.api_require_login:
         hosts = [value for name, value in request.scope['headers'] if name.lower() == b'host']
-        match = re.fullmatch(rb'(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?',
+        match = re.fullmatch(rb'(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?',
                              hosts[0], re.IGNORECASE) if len(hosts) == 1 else None
         if not match or (match.group(1) and not 1 <= int(match.group(1)) <= 65535):
             return JSONResponse({'detail': 'invalid local host'}, status_code=400)

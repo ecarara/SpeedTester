@@ -160,20 +160,25 @@ def run_slot(config,client,credentials,agent,slot,runner,clock):
     else:
         executes=[runner or IperfRunner(config["host"],config["port"])]
     for index,execute in enumerate(executes):
-        def validate(grant,execute=execute):
-            moment=int(clock())
-            if not slot["at"]<=moment<=slot["deadline"] or moment+(grant.max_duration_ms+999)//1000+60>slot["end_at"]:
-                raise ProtocolError("schedule_slot_expired")
-            guard=getattr(execute,"__dict__",{}).get("validate_grant")
-            if guard:guard(grant)
         try:
-            attempt_id=agent.run_once(slot_guard(execute,validate))
+            attempt_id=agent.run_once(_scheduled_runner(execute,slot,clock))
             return "attempt_completed",attempt_id
         except ProtocolError as exc:
             # A busy public target is retried once on the next signed target.
             if exc.code!="target_busy" or index==len(executes)-1:
                 raise
     return "synchronized",None
+
+
+def _scheduled_runner(execute,slot,clock):
+    def validate(grant):
+        moment=int(clock())
+        if not slot["at"]<=moment<=slot["deadline"] or moment+(grant.max_duration_ms+999)//1000+60>slot["end_at"]:
+            raise ProtocolError("schedule_slot_expired")
+        guard=getattr(execute,"__dict__",{}).get("validate_grant")
+        if guard:
+            guard(grant)
+    return slot_guard(execute,validate)
 
 
 def arguments(argv):

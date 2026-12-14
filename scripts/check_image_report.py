@@ -32,14 +32,19 @@ def _blocking(vulnerability):
     )
 
 
-def check_report(path, today=None):
+def _read_matches(path):
     data = json.loads(path.read_text())
     if not isinstance(data.get('matches'), list) or not data.get('descriptor', {}).get('db', {}).get('status'):
         raise ValueError('Missing Grype findings or database evidence')
     if data['descriptor']['db']['status'].get('valid') is not True:
         raise ValueError('Grype database is not valid')
+    return data['matches']
+
+
+def check_report(path, today=None):
+    matches = _read_matches(path)
     blocking, exemptions, expired = [], [], []
-    for match in data['matches']:
+    for match in matches:
         vulnerability = match['vulnerability']
         if _blocking(vulnerability):
             entry = _exemption(match, today or date.today())
@@ -49,7 +54,7 @@ def check_report(path, today=None):
                 blocking.append(vulnerability['id'])
                 if vulnerability['id'] in EXEMPTIONS:
                     expired.append(vulnerability['id'])
-    summary = {'findings': len(data['matches']), 'blocking_findings': len(blocking),
+    summary = {'findings': len(matches), 'blocking_findings': len(blocking),
                'policy': 'all Critical and High with an available fix',
                'exemptions': exemptions, 'expired_exemptions': expired,
                'status': 'failed' if blocking else 'passed'}

@@ -373,9 +373,11 @@ def backup_state(layout):
     destination.mkdir(mode=0o700, parents=True)
     if layout.system == "Windows":
         windows_acl(destination, apply=True, directory=True)
-    with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as source:
-        with closing(sqlite3.connect(destination / INDEX_FILENAME)) as target:
-            source.backup(target)
+    with (
+        closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as source,
+        closing(sqlite3.connect(destination / INDEX_FILENAME)) as target,
+    ):
+        source.backup(target)
     shutil.copyfile(directory / STORAGE_KEY_FILENAME, destination / STORAGE_KEY_FILENAME)
     for path in destination.iterdir():
         path.chmod(0o600)
@@ -469,13 +471,12 @@ def _prepare_maintenance_state(layout, operation):
         from .queue import EncryptedQueue
         cipher = object.__new__(EncryptedQueue)
         cipher.key = (layout.state / "queue/storage.key").read_bytes()
-        with closing(sqlite3.connect(database)) as connection:
-            with connection:
-                if operation == "repair":
-                    connection.execute("INSERT OR REPLACE INTO state VALUES(?,?)",
-                        ("desktop:measurements_enabled", cipher.seal(False, "desktop:measurements_enabled")))
+        with closing(sqlite3.connect(database)) as connection, connection:
+            if operation == "repair":
                 connection.execute("INSERT OR REPLACE INTO state VALUES(?,?)",
-                    ("desktop:upgrade_pending", cipher.seal(True, "desktop:upgrade_pending")))
+                    ("desktop:measurements_enabled", cipher.seal(False, "desktop:measurements_enabled")))
+            connection.execute("INSERT OR REPLACE INTO state VALUES(?,?)",
+                ("desktop:upgrade_pending", cipher.seal(True, "desktop:upgrade_pending")))
 
 
 def _stage_runtime(source, staged, layout, control_key, existing):

@@ -29,7 +29,7 @@ RUN tar -xzf /tmp/openssh.tar.gz -C /tmp \
 FROM python-runtime
 
 RUN apk upgrade --no-cache \
-    && apk add --no-cache bash zlib dash-binsh '!busybox-binsh' '!ssl_client'
+    && apk add --no-cache bash zlib utmps-libs dash-binsh '!busybox-binsh' '!ssl_client'
 
 RUN --mount=type=bind,from=busybox-backport,source=/out,target=/tmp/busybox-backport \
     /bin/sh /tmp/busybox-backport/install.sh /tmp/busybox-backport

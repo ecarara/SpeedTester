@@ -25,7 +25,7 @@ ENV APP_VERSION=$APP_VERSION
 
 # The collector includes the fast.com runner, official Ookla CLI and iperf3.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache ca-certificates iproute2-minimal iputils-ping tzdata dash-binsh '!busybox-binsh' '!ssl_client' \
+    && apk add --no-cache ca-certificates iproute2-minimal iputils-ping tzdata utmps-libs dash-binsh '!busybox-binsh' '!ssl_client' \
     && if [ "$TARGETARCH" = "amd64" ] || [ -z "$TARGETARCH" ]; then \
        python -c "import urllib.request; urllib.request.urlretrieve('https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz','/tmp/ookla-speedtest.tgz')" \
     && echo "5690596c54ff9bed63fa3732f818a05dbc2db19ad36ed68f21ca5f64d5cfeeb7  /tmp/ookla-speedtest.tgz" | sha256sum -c - \

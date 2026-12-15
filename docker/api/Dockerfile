@@ -31,7 +31,7 @@ FROM matplotlib-${TARGETARCH} AS matplotlib-wheels
 FROM python-runtime
 ARG TARGETARCH
 RUN apk upgrade --no-cache \
-    && apk add --no-cache libstdc++ tzdata dash-binsh '!busybox-binsh' '!ssl_client' \
+    && apk add --no-cache libstdc++ tzdata utmps-libs dash-binsh '!busybox-binsh' '!ssl_client' \
     && if [ "$TARGETARCH" = arm64 ]; then apk add --no-cache freetype qhull; fi \
     && addgroup -S -g 10001 speedtester \
     && adduser -S -D -H -u 10001 -G speedtester speedtester

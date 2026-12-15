@@ -52,6 +52,7 @@ export MAKEFLAGS=-j4
 export PACKAGER='SpeedTester container build'
 mkdir -p "$HOME" "$REPODEST" "$SRCDEST" /out/keys
 abuild-keygen -an
+cp "$HOME"/.config/abuild/*.rsa.pub /etc/apk/keys/
 abuild -F -r
 set -- "$REPODEST"/*/"$(apk --print-arch)"/busybox-1.38.0-r20261215.apk
 test "$#" -eq 1

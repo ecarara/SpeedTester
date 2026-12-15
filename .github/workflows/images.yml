@@ -135,6 +135,14 @@ jobs:
           mkdir -p security-reports
           .security-tools/grype "docker:speedtester-$SERVICE:pr" -o json > "security-reports/grype-$SERVICE.json"
           python3 scripts/check_image_report.py "security-reports/grype-$SERVICE.json"
+      - name: Verify the SQLite CLI is absent
+        env:
+          SERVICE: ${{ matrix.service }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint /bin/sh \
+            "speedtester-$SERVICE:pr" -s -- "$ARCH" < scripts/check_no_sqlite_cli.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -207,6 +215,15 @@ jobs:
           .security-tools/grype "registry:$IMAGE" --platform linux/amd64 -o json > security-reports/grype-amd64.json
           .security-tools/grype "registry:$IMAGE" --platform linux/arm64 -o json > security-reports/grype-arm64.json
           python3 scripts/check_image_report.py security-reports/grype-amd64.json security-reports/grype-arm64.json
+      - name: Verify the SQLite CLI is absent on both architectures
+        env:
+          IMAGE: ghcr.io/ecarara/speedtester-${{ matrix.service }}@${{ steps.image.outputs.digest }}
+        run: |
+          for arch in amd64 arm64; do
+            docker run --rm -i --pull always --platform "linux/$arch" --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges --entrypoint /bin/sh \
+              "$IMAGE" -s -- "$arch" < scripts/check_no_sqlite_cli.sh
+          done
       - name: Verify backup tool executables on both architectures
         if: matrix.service == 'backup'
         env:

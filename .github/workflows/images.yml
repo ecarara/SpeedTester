@@ -9,14 +9,15 @@ permissions:
   contents: read
 jobs:
   pull-request:
-    name: PR image scan ${{ matrix.service }}
+    name: ${{ matrix.arch == 'amd64' && format('PR image scan {0}', matrix.service) || (matrix.service == 'api' && 'PR API ARM64 image smoke and scan' || format('PR {0} ARM64 image smoke and scan', matrix.service)) }}
     if: github.event_name == 'pull_request' || (github.repository == 'ecarara/SpeedTester' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/native-dependency-updates')
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         service: [api, collector, backup]
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64","arm64"]' || '["amd64"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 scripts/install_security_tools.py grype --destination .security-tools
@@ -24,35 +25,71 @@ jobs:
         env:
           SERVICE: ${{ matrix.service }}
         run: docker build -f "docker/$SERVICE/Dockerfile" -t "speedtester-$SERVICE:pr" .
-      - name: Scan image with the approved vulnerability policy
+      - name: Verify BusyBox applets and runtime tools
         env:
           SERVICE: ${{ matrix.service }}
         run: |
-          mkdir -p security-reports
-          .security-tools/grype "docker:speedtester-$SERVICE:pr" -o json > "security-reports/grype-$SERVICE.json"
-          python3 scripts/check_image_report.py "security-reports/grype-$SERVICE.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: grype-pr-${{ matrix.service }}
-          path: security-reports/grype-*.json
-          retention-days: 14
-  pull-request-api-arm64:
-    name: PR API ARM64 image smoke and scan
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 scripts/install_security_tools.py grype --destination .security-tools
-      - name: Build API on ARM64
-        run: docker build -f docker/api/Dockerfile -t speedtester-api:pr-arm64 .
+          docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,noexec,size=67108864,mode=1777 \
+            --entrypoint /bin/sh "speedtester-$SERVICE:pr" <<'SH'
+          set -eu
+          apk info -e 'busybox=1.38.0-r20261215'
+          test "$(readlink -f /bin/sh)" = "$(readlink -f /usr/bin/dash)"
+          test "$(/bin/busybox awk 'BEGIN { text="ping"; sub(/ping/, "pong", text); print text }')" = pong
+          test "$(/bin/busybox ash -c 'f() { printf "%s" ok; }; f')" = ok
+          /bin/busybox find /tmp -maxdepth 0 -type d | /bin/busybox grep -qx /tmp
+          SH
+      - name: Verify backup runtime
+        if: matrix.service == 'backup'
+        run: |
+          docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,noexec,size=67108864,mode=1777 \
+            --entrypoint python speedtester-backup:pr - <<'PY'
+          import sqlite3
+          import subprocess
+
+          with sqlite3.connect('/tmp/fixture.db') as db:
+              db.execute('create table fixture (value integer)')
+              db.execute('insert into fixture values (42)')
+              assert db.execute('pragma integrity_check').fetchone() == ('ok',)
+              assert db.execute('select value from fixture').fetchone() == (42,)
+          subprocess.run(['age', '--version'], check=True, timeout=15)
+          subprocess.run(['ssh', '-V'], check=True, timeout=15)
+          PY
+      - name: Verify collector runtime on loopback
+        if: matrix.service == 'collector'
+        run: |
+          docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,noexec,size=67108864,mode=1777 \
+            --entrypoint python speedtester-collector:pr - <<'PY'
+          import json
+          import subprocess
+          import time
+
+          import aiohttp
+          import collector.collector
+
+          assert isinstance(json.loads(subprocess.check_output(['ip', '-j', 'address', 'show'])), list)
+          server = subprocess.Popen(['iperf3', '-s', '-1', '-B', '127.0.0.1', '-p', '15201'],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          try:
+              time.sleep(1)
+              result = subprocess.run(['iperf3', '-c', '127.0.0.1', '-p', '15201', '-t', '1', '-J'],
+                                      capture_output=True, text=True, check=True, timeout=15)
+              assert json.loads(result.stdout)['end']['sum_received']['bytes'] > 0
+              assert server.wait(timeout=5) == 0
+          finally:
+              if server.poll() is None:
+                  server.terminate()
+                  server.wait(timeout=5)
+          PY
       - name: Exercise ARM64 chart endpoint
+        if: matrix.service == 'api' && matrix.arch == 'arm64'
         run: |
           docker run --rm -i --network none --read-only --cap-drop ALL \
             --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,noexec,size=134217728,mode=1777 \
             -e DB_PATH=/tmp/fixture.db -e API_REQUIRE_LOGIN=false --entrypoint python \
-            speedtester-api:pr-arm64 - <<'PY'
+            speedtester-api:pr - <<'PY'
           import os
           from pathlib import Path
           import platform
@@ -91,15 +128,17 @@ jobs:
                   server.terminate()
                   server.wait(timeout=15)
           PY
-      - name: Scan ARM64 image with the approved vulnerability policy
+      - name: Scan image with the approved vulnerability policy
+        env:
+          SERVICE: ${{ matrix.service }}
         run: |
           mkdir -p security-reports
-          .security-tools/grype docker:speedtester-api:pr-arm64 -o json > security-reports/grype-api-arm64.json
-          python3 scripts/check_image_report.py security-reports/grype-api-arm64.json
+          .security-tools/grype "docker:speedtester-$SERVICE:pr" -o json > "security-reports/grype-$SERVICE.json"
+          python3 scripts/check_image_report.py "security-reports/grype-$SERVICE.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: grype-pr-api-arm64
+          name: grype-pr-${{ matrix.service }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}
           path: security-reports/grype-*.json
           retention-days: 14
   build:

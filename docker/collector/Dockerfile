@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Edson Angelo Carara
 
-FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d AS iperf-builder
+FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d AS python-runtime
+
+FROM python-runtime AS busybox-backport
+COPY docker/busybox/ /build/busybox/
+RUN /bin/sh /build/busybox/build.sh && cp /build/busybox/install.sh /out/install.sh
+
+FROM python-runtime AS iperf-builder
 RUN apk upgrade --no-cache \
     && apk add --no-cache build-base openssl-dev pkgconf linux-headers
 ADD --checksum=sha256:1c0d0fb02c52626111d6e132db80edfbf27bbaff8bd9245df2a371dcb0b35a92 \
@@ -11,7 +17,7 @@ RUN tar -xzf /tmp/iperf.tar.gz -C /tmp \
     && ./configure --disable-shared --enable-static --without-sctp --with-openssl=/usr \
     && make -j2
 
-FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d
+FROM python-runtime
 
 ARG TARGETARCH
 ARG APP_VERSION=dev
@@ -27,6 +33,9 @@ RUN apk upgrade --no-cache \
     && install -m 0755 /tmp/speedtest /usr/local/bin/speedtest \
     && rm -rf /tmp/ookla-speedtest.tgz /tmp/speedtest; \
        elif [ "$TARGETARCH" != "arm64" ]; then exit 1; fi
+
+RUN --mount=type=bind,from=busybox-backport,source=/out,target=/tmp/busybox-backport \
+    /bin/sh /tmp/busybox-backport/install.sh /tmp/busybox-backport
 
 COPY --from=iperf-builder /tmp/iperf-3.22/src/iperf3 /usr/local/bin/iperf3
 COPY --from=iperf-builder /tmp/iperf-3.22/LICENSE /usr/share/doc/iperf3/LICENSE

@@ -4,6 +4,10 @@
 ARG TARGETARCH
 FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d AS python-runtime
 
+FROM python-runtime AS busybox-backport
+COPY docker/busybox/ /build/busybox/
+RUN /bin/sh /build/busybox/build.sh && cp /build/busybox/install.sh /out/install.sh
+
 FROM python-runtime AS matplotlib-amd64
 RUN mkdir /wheels
 
@@ -31,6 +35,9 @@ RUN apk upgrade --no-cache \
     && if [ "$TARGETARCH" = arm64 ]; then apk add --no-cache freetype qhull; fi \
     && addgroup -S -g 10001 speedtester \
     && adduser -S -D -H -u 10001 -G speedtester speedtester
+
+RUN --mount=type=bind,from=busybox-backport,source=/out,target=/tmp/busybox-backport \
+    /bin/sh /tmp/busybox-backport/install.sh /tmp/busybox-backport
 
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION

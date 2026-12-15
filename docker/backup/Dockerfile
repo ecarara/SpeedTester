@@ -10,7 +10,13 @@ RUN GOOS="$TARGETOS" GOARCH="$TARGETARCH" go install filippo.io/age/cmd/age@v1.3
     && mkdir /out \
     && find /go/bin -type f \( -name age -o -name age-keygen \) -exec cp {} /out/ \;
 
-FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d AS ssh-builder
+FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d AS python-runtime
+
+FROM python-runtime AS busybox-backport
+COPY docker/busybox/ /build/busybox/
+RUN /bin/sh /build/busybox/build.sh && cp /build/busybox/install.sh /out/install.sh
+
+FROM python-runtime AS ssh-builder
 RUN apk upgrade --no-cache \
     && apk add --no-cache build-base openssl-dev zlib-dev pkgconf linux-headers
 ADD --checksum=sha256:a9dc9565dffe8640f64d863cd29a32bc4a3dbdec0566a7fc44c5d6ee767d5f39 \
@@ -20,10 +26,13 @@ RUN tar -xzf /tmp/openssh.tar.gz -C /tmp \
     && ./configure --prefix=/usr/local --without-pam --without-kerberos5 --without-libedit \
     && make -j2 ssh scp
 
-FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d
+FROM python-runtime
 
 RUN apk upgrade --no-cache \
     && apk add --no-cache bash zlib dash-binsh '!busybox-binsh' '!ssl_client'
+
+RUN --mount=type=bind,from=busybox-backport,source=/out,target=/tmp/busybox-backport \
+    /bin/sh /tmp/busybox-backport/install.sh /tmp/busybox-backport
 
 RUN python -m pip uninstall -y setuptools wheel pip
 

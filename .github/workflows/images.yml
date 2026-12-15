@@ -37,10 +37,75 @@ jobs:
           name: grype-pr-${{ matrix.service }}
           path: security-reports/grype-*.json
           retention-days: 14
+  pull-request-api-arm64:
+    name: PR API ARM64 image smoke and scan
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/install_security_tools.py grype --destination .security-tools
+      - name: Build API on ARM64
+        run: docker build -f docker/api/Dockerfile -t speedtester-api:pr-arm64 .
+      - name: Exercise ARM64 chart endpoint
+        run: |
+          docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,noexec,size=134217728,mode=1777 \
+            -e DB_PATH=/tmp/fixture.db -e API_REQUIRE_LOGIN=false --entrypoint python \
+            speedtester-api:pr-arm64 - <<'PY'
+          import os
+          from pathlib import Path
+          import platform
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+
+          import matplotlib
+          import pandas
+
+          assert platform.machine() == 'aarch64'
+          assert os.getuid() == 10001
+          versions = [line.removeprefix('matplotlib==').strip()
+                      for line in Path('/app/requirements.txt').read_text().splitlines()
+                      if line.startswith('matplotlib==')]
+          assert len(versions) == 1 and matplotlib.__version__ == versions[0]
+          with subprocess.Popen([sys.executable, '-m', 'uvicorn', 'api.server:app',
+                                 '--host', '127.0.0.1', '--port', '8000']) as server:
+              try:
+                  for attempt in range(60):
+                      try:
+                          with urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3) as response:
+                              assert response.status == 200
+                          break
+                      except urllib.error.URLError:
+                          if server.poll() is not None or attempt == 59:
+                              raise
+                          time.sleep(1)
+                  with urllib.request.urlopen('http://127.0.0.1:8000/api/chart.png', timeout=30) as response:
+                      assert response.status == 200
+                      assert response.read(8) == bytes.fromhex('89504e470d0a1a0a')
+                  print('ARM64 API and Matplotlib chart passed')
+              finally:
+                  server.terminate()
+                  server.wait(timeout=15)
+          PY
+      - name: Scan ARM64 image with the approved vulnerability policy
+        run: |
+          mkdir -p security-reports
+          .security-tools/grype docker:speedtester-api:pr-arm64 -o json > security-reports/grype-api-arm64.json
+          python3 scripts/check_image_report.py security-reports/grype-api-arm64.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: grype-pr-api-arm64
+          path: security-reports/grype-*.json
+          retention-days: 14
   build:
     name: ${{ matrix.service }} amd64 + arm64
     if: github.repository == 'ecarara/SpeedTester' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.service == 'api' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 40
     permissions:
       contents: read

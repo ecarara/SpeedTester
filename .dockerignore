@@ -14,6 +14,7 @@ env/
 # Docker / compose (avoid recursion)
 docker/
 !docker/collector/Dockerfile
+!docker/matplotlib-build.txt
 
 # Editor / OS noise
 .vscode/

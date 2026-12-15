@@ -23,7 +23,7 @@ RUN tar -xzf /tmp/openssh.tar.gz -C /tmp \
 FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d
 
 RUN apk upgrade --no-cache \
-    && apk add --no-cache bash zlib
+    && apk add --no-cache bash zlib dash-binsh '!busybox-binsh' '!ssl_client'
 
 RUN python -m pip uninstall -y setuptools wheel pip
 

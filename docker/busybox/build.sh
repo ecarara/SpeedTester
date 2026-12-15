@@ -33,9 +33,30 @@ tar -xJf ../debian.tar.xz --strip-components=2 \
 sed -i \
     -e 's/^pkgrel=9$/pkgrel=20261215/' \
     -e 's/^options="suid net"/options="suid net !check"/' APKBUILD
+# The final image only ships the main APK. Keep package() and the splitters
+# which move files out of it intact, and skip compiling static and extras.
 awk -v awk_patch="$awk_patch" -v ash_patch="$ash_patch" '
+    skip_build_tail {
+        if ($0 == "}") { print; skip_build_tail = 0 }
+        next
+    }
+    /^[[:space:]]*\$pkgname-(static|extras)$/ { removed_subpackages++; next }
+    /^[[:space:]]*\$pkgname-extras[.]post-install[[:space:]]+\$pkgname-extras[.]pre-deinstall"$/ {
+        print "\""
+        removed_extras_hooks++
+        next
+    }
+    /^[[:space:]]*# build dynamic \(extras\)$/ {
+        removed_build_tail++
+        skip_build_tail = 1
+        next
+    }
     { print }
     /^[[:space:]]*\$_extras_openrc_files$/ { print "    " awk_patch; print "    " ash_patch }
+    END {
+        if (removed_subpackages != 2 || removed_extras_hooks != 1 || removed_build_tail != 1 || skip_build_tail)
+            exit 1
+    }
 ' APKBUILD > APKBUILD.patched
 mv APKBUILD.patched APKBUILD
 grep -q "^ *$awk_patch$" APKBUILD
@@ -51,6 +72,18 @@ export SRCDEST="$work_dir/distfiles"
 export MAKEFLAGS=-j4
 export PACKAGER='SpeedTester container build'
 mkdir -p "$HOME" "$REPODEST" "$SRCDEST" /out/keys
+
+source_name=busybox-1.38.0.tar.bz2
+source_sha512=$(awk -v name="$source_name" '$2 == name && length($1) == 128 { print $1 }' APKBUILD)
+test "${#source_sha512}" -eq 128
+fetch_source() {
+    curl -fsSL --connect-timeout 15 --max-time 90 --retry 2 "$1" -o "$SRCDEST/$source_name.tmp" &&
+        printf '%s  %s\n' "$source_sha512" "$SRCDEST/$source_name.tmp" | sha512sum -c -
+}
+if ! fetch_source "https://distfiles.alpinelinux.org/distfiles/v3.25/$source_name"; then
+    fetch_source https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0.orig.tar.bz2
+fi
+mv "$SRCDEST/$source_name.tmp" "$SRCDEST/$source_name"
 abuild-keygen -an
 cp "$HOME"/.config/abuild/*.rsa.pub /etc/apk/keys/
 abuild -F -r

@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Edson Angelo Carara
 
-FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS iperf-builder
-RUN apt-get update && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends build-essential libssl-dev pkg-config \
-    && rm -rf /var/lib/apt/lists/*
+FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d AS iperf-builder
+RUN apk upgrade --no-cache \
+    && apk add --no-cache build-base openssl-dev pkgconf linux-headers
 ADD --checksum=sha256:1c0d0fb02c52626111d6e132db80edfbf27bbaff8bd9245df2a371dcb0b35a92 \
     https://github.com/esnet/iperf/releases/download/3.22/iperf-3.22.tar.gz /tmp/iperf.tar.gz
 RUN tar -xzf /tmp/iperf.tar.gz -C /tmp \
@@ -12,31 +11,30 @@ RUN tar -xzf /tmp/iperf.tar.gz -C /tmp \
     && ./configure --disable-shared --enable-static --without-sctp --with-openssl=/usr \
     && make -j2
 
-FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d
 
 ARG TARGETARCH
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 
 # The collector includes the fast.com runner, official Ookla CLI and iperf3.
-RUN apt-get update \
-    && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends ca-certificates iproute2 iputils-ping libidn2-0 tar \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates iproute2-minimal iputils-ping tzdata \
     && if [ "$TARGETARCH" = "amd64" ] || [ -z "$TARGETARCH" ]; then \
        python -c "import urllib.request; urllib.request.urlretrieve('https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz','/tmp/ookla-speedtest.tgz')" \
     && echo "5690596c54ff9bed63fa3732f818a05dbc2db19ad36ed68f21ca5f64d5cfeeb7  /tmp/ookla-speedtest.tgz" | sha256sum -c - \
     && tar -xzf /tmp/ookla-speedtest.tgz -C /tmp \
     && install -m 0755 /tmp/speedtest /usr/local/bin/speedtest \
     && rm -rf /tmp/ookla-speedtest.tgz /tmp/speedtest; \
-       elif [ "$TARGETARCH" != "arm64" ]; then exit 1; fi \
-    && rm -rf /var/lib/apt/lists/*
+       elif [ "$TARGETARCH" != "arm64" ]; then exit 1; fi
 
 COPY --from=iperf-builder /tmp/iperf-3.22/src/iperf3 /usr/local/bin/iperf3
 COPY --from=iperf-builder /tmp/iperf-3.22/LICENSE /usr/share/doc/iperf3/LICENSE
 
 WORKDIR /app
 COPY app/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
+# The collector only imports aiohttp. Keep it pinned by the shared requirements.
+RUN pip install --no-cache-dir --only-binary=:all: -c requirements.txt aiohttp \
     && python -m pip uninstall -y setuptools wheel pip
 
 # Application code (shared, collector, api).
@@ -46,8 +44,8 @@ RUN find /app -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 COPY app/ /app/
 COPY scripts/ /opt/speedtester-scripts/
 
-RUN groupadd --system --gid 10001 speedtester \
-    && useradd --system --uid 10001 --gid 10001 --no-create-home speedtester \
+RUN addgroup -S -g 10001 speedtester \
+    && adduser -S -D -H -u 10001 -G speedtester speedtester \
     && chown -R speedtester:speedtester /app
 
 # The collector runs speed tests on its configured schedule, forever.

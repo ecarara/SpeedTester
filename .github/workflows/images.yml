@@ -215,38 +215,44 @@ jobs:
           .security-tools/grype "registry:$IMAGE" --platform linux/amd64 -o json > security-reports/grype-amd64.json
           .security-tools/grype "registry:$IMAGE" --platform linux/arm64 -o json > security-reports/grype-arm64.json
           python3 scripts/check_image_report.py security-reports/grype-amd64.json security-reports/grype-arm64.json
-      - name: Verify the SQLite CLI is absent on both architectures
+      - name: Resolve both published runtime manifests
         env:
           IMAGE: ghcr.io/ecarara/speedtester-${{ matrix.service }}@${{ steps.image.outputs.digest }}
         run: |
-          for arch in amd64 arm64; do
-            docker run --rm -i --pull always --platform "linux/$arch" --network none --read-only --cap-drop ALL \
-              --security-opt no-new-privileges --entrypoint /bin/sh \
-              "$IMAGE" -s -- "$arch" < scripts/check_no_sqlite_cli.sh
-          done
-      - name: Verify backup tool executables on both architectures
-        if: matrix.service == 'backup'
-        env:
-          IMAGE: ghcr.io/ecarara/speedtester-backup@${{ steps.image.outputs.digest }}
-        run: |
-          docker buildx imagetools inspect --raw "$IMAGE" > /tmp/backup-index.json
-          python3 - <<'PY' > /tmp/backup-platforms.txt
+          docker buildx imagetools inspect --raw "$IMAGE" > "$RUNNER_TEMP/image-index.json"
+          python3 - "$RUNNER_TEMP/image-index.json" > "$RUNNER_TEMP/image-platforms.txt" <<'PY'
           import json
+          import sys
           from pathlib import Path
-          manifests = json.loads(Path('/tmp/backup-index.json').read_text())['manifests']
+          manifests = json.loads(Path(sys.argv[1]).read_text())['manifests']
           for architecture in ('amd64', 'arm64'):
               matches = [item for item in manifests if item.get('platform', {}).get('os') == 'linux'
                          and item['platform'].get('architecture') == architecture]
               assert len(matches) == 1, 'Expected one manifest for each runtime platform'
               print('linux/' + architecture, matches[0]['digest'])
           PY
+      - name: Verify the SQLite CLI is absent on both architectures
+        env:
+          IMAGE: ghcr.io/ecarara/speedtester-${{ matrix.service }}@${{ steps.image.outputs.digest }}
+        run: |
+          while read -r platform digest; do
+            runtime_image="${IMAGE%@*}@$digest"
+            docker run --rm -i --pull always --platform "$platform" --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges --entrypoint /bin/sh \
+              "$runtime_image" -s -- "${platform#linux/}" < scripts/check_no_sqlite_cli.sh
+          done < "$RUNNER_TEMP/image-platforms.txt"
+      - name: Verify backup tool executables on both architectures
+        if: matrix.service == 'backup'
+        env:
+          IMAGE: ghcr.io/ecarara/speedtester-backup@${{ steps.image.outputs.digest }}
+        run: |
           while read -r platform digest; do
             runtime_image="${IMAGE%@*}@$digest"
             docker run --rm --pull always --network none --platform "$platform" --entrypoint python "$runtime_image" \
               -c 'import pathlib,sys;expected={"amd64":62,"arm64":183}[sys.argv[1]];assert all(int.from_bytes(pathlib.Path("/usr/local/bin/"+name).read_bytes()[18:20],"little")==expected for name in ("age","age-keygen","ssh","scp"))' "${platform#linux/}"
             docker run --rm --network none --platform "$platform" --entrypoint age "$runtime_image" --version
             docker run --rm --network none --platform "$platform" --entrypoint ssh "$runtime_image" -V
-          done < /tmp/backup-platforms.txt
+          done < "$RUNNER_TEMP/image-platforms.txt"
       - name: Attest the scanned image digest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

@@ -49,6 +49,12 @@ from shared.version import APP_VERSION
 settings = load_settings()
 store = SampleStore(settings.db_path)
 
+# Short-lived in-memory cache for the rendered chart. The dashboard polls
+# frequently; regenerating the PNG with matplotlib on every poll is wasteful.
+_CHART_CACHE_TTL_SECONDS = 30
+_chart_cache: dict = {}
+_chart_cache_lock = Lock()
+
 UTC_ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 UTC_OFFSET_SUFFIX = "+00:00"
 EXPORT_PAGE_SIZE = 1000
@@ -740,6 +746,16 @@ def api_chart(
     runner: Optional[str] = Query(None, description="Filter chart by runner"),
 ):
     """Return a PNG chart of download & upload speeds over the last 24h."""
+    key = (local_date, runner)
+    now = time.monotonic()
+    with _chart_cache_lock:
+        cached = _chart_cache.get(key)
+        if cached and now - cached[0] < _CHART_CACHE_TTL_SECONDS:
+            return Response(
+                content=cached[1],
+                media_type="image/png",
+                headers={"Cache-Control": "private, max-age=30"},
+            )
     rows = store.query_samples(**_query_filters(local_date, None, None, runner))
     fig = _build_chart(rows)
     buf = io.BytesIO()
@@ -747,7 +763,13 @@ def api_chart(
     plt.close(fig)
     buf.seek(0)
     data = buf.read()
-    return Response(content=data, media_type="image/png")
+    with _chart_cache_lock:
+        _chart_cache[key] = (now, data)
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=30"},
+    )
 
 
 def _build_chart(rows: list):

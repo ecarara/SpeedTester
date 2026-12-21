@@ -19,6 +19,7 @@ from .desktop_links import portal_url, pairing_url, request_browser
 from .profile_text import uppercase_text
 from .plan import parse_mbps, format_mbps
 from .desktop_history import HistoryScreen
+from .desktop_status import plan_rows, status_state
 
 ESCAPE_EVENT = "<Escape>"
 CONFIGURE_EVENT = "<Configure>"
@@ -899,41 +900,10 @@ class Installer(HistoryScreen, tk.Tk):
         self.work(read, self.received_status)
 
     def _status_state(self, paired, enabled):
-        if not self.snapshot:
-            state, detail = "status_unknown", "status_unknown_detail"
-        elif self.snapshot.get("service") == "unavailable":
-            state, detail = "service_unavailable", "service_unavailable_detail"
-        elif not self.snapshot.get("configured"):
-            state, detail = "setup_needed", "setup_needed_detail"
-        elif not self.snapshot.get("contribute"):
-            state, detail = "local_ready", "local_ready_detail"
-        elif not paired:
-            state, detail = "pair_needed", "pair_needed_detail"
-        elif enabled:
-            state, detail = "tests_active", "tests_active_detail"
-        else:
-            state, detail = "setup_complete", "setup_complete_detail"
-        return state, detail
+        return status_state(self.snapshot, paired, enabled)
 
     def _plan_rows(self, comparison):
-        plan_rows = []
-        for metric in ("download", "upload"):
-            item = comparison.get(metric) or {}
-            if item.get("contracted_bps"):
-                measured = item.get("measured_bps")
-                value = (
-                    self.t("plan_result").format(
-                        contracted=format_mbps(item["contracted_bps"]),
-                        measured=format_mbps(measured),
-                        percent=format(item["percent"], ".1f"),
-                    )
-                    if measured is not None
-                    else self.t("plan_waiting").format(
-                        contracted=format_mbps(item["contracted_bps"])
-                    )
-                )
-                plan_rows.append(self.t("metric_" + metric) + ": " + value)
-        return plan_rows
+        return plan_rows(comparison, self.t, format_mbps)
 
     def _status_actions(self, actions, paired, enabled):
         primary = tk.Frame(actions, bg=BACKGROUND)

@@ -96,6 +96,7 @@ class Installer(HistoryScreen, WelcomePages, ConfigurePages, PairPages, StatusPa
         self.render()
         self.after(100, self.drain)
 
+    @staticmethod
     def uppercase_field(variable):
         value = variable.get()
         converted = uppercase_text(value)

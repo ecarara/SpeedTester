@@ -736,6 +736,7 @@ class StatusPages:
             )
         self._status_actions(actions, paired, enabled)
 
+    @staticmethod
     def status_problem(code):
         if code in {
             "test_target_unavailable",

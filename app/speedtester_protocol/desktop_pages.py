@@ -31,6 +31,9 @@ BACKGROUND, PAPER, INK, MUTED, ACCENT = (
     "#c1ef55",
 )
 
+ESCAPE_EVENT = "<Escape>"
+CONFIGURE_EVENT = "<Configure>"
+
 
 class WelcomePages:
     def page_welcome(self):

@@ -18,7 +18,7 @@ from .version import CLIENT_VERSION, build_label, diagnostic_text
 from .input_methods import bind_dead_keys
 from .schedule import local_timezone
 from .disclosure import DISCLOSURE_CATALOG
-from .desktop_links import portal_url, pairing_url, request_browser
+from .desktop_links import portal_url, pairing_url
 from .profile_text import uppercase_text
 from .plan import parse_mbps, format_mbps
 from .desktop_status import plan_rows, status_state
@@ -549,7 +549,11 @@ class PairPages:
         note = self.show_portal_link(url)
 
         def worker():
-            result = request_browser(url, preview=self.controller.preview)
+            # Resolve through desktop_gui so tests patching
+            # desktop_gui.request_browser observe the browser dispatch.
+            from .desktop_gui import request_browser as dispatch_browser
+
+            result = dispatch_browser(url, preview=self.controller.preview)
             self.browser_events.put((note, result["opened"]))
 
         threading.Thread(target=worker, daemon=True).start()

@@ -10,7 +10,7 @@ from importlib.resources import files
 from .quadrants import QUADRANTS, PlannedSlot, SLOT_END_MARGIN_SECONDS, MIN_SLOT_GAP_SECONDS
 
 
-TIMEZONE_DATABASE = '2026.5'
+TIMEZONE_DATABASE = '2026.6'
 
 
 @lru_cache(maxsize=256)

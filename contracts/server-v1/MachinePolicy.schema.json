@@ -34,8 +34,8 @@
       "type": "string"
     },
     "timezone_database": {
-      "const": "2026.5",
-      "default": "2026.5",
+      "const": "2026.6",
+      "default": "2026.6",
       "title": "Timezone Database",
       "type": "string"
     },

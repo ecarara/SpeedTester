@@ -41,3 +41,11 @@ class ISPTests(unittest.TestCase):
         self.assertEqual(identity['asn'], 'AS18881')
         self.assertEqual(cached, identity)
         self.assertEqual(request.call_count, 1)
+
+    def test_circuit_breaker_stops_hitting_provider_after_repeated_failures(self):
+        with patch('urllib.request.urlopen', side_effect=OSError('provider down')) as request:
+            for _ in range(3):
+                resolve_network_identity(5, force=True)
+            # Circuit is open: further calls must not touch the network.
+            self.assertIsNone(resolve_network_identity(5, force=True)['isp'])
+            self.assertEqual(request.call_count, 3)

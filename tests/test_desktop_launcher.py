@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Edson Angelo Carara
 """Contract tests for the cross-platform desktop launcher."""
 import os
+import tempfile
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -17,11 +18,29 @@ from desktop_launcher import (
 
 class DesktopLauncherTests(TestCase):
     def test_default_configuration_is_local_and_user_scoped(self):
-        with patch.dict(os.environ, {}, clear=True):
-            config = LauncherConfig.from_environment()
+        # Isolate from the real per-user config file: a persisted API_PORT
+        # (e.g. from a local install) must not leak into this default test.
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(
+                os.environ,
+                {"SPEEDTESTER_CONFIG_FILE": os.path.join(tmp, "missing.env")},
+                clear=True,
+            ):
+                config = LauncherConfig.from_environment()
         self.assertEqual(config.dashboard_url, "http://127.0.0.1:8000/")
         self.assertEqual(config.service_name, "speedtester-client.service")
         self.assertEqual(config.api_service_name, "speedtester-api.service")
+
+    def test_persisted_api_port_from_config_file_is_honored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_file = os.path.join(tmp, "speedtester.env")
+            with open(config_file, "w", encoding="utf-8") as handle:
+                handle.write("API_PORT=8001\n")
+            with patch.dict(
+                os.environ, {"SPEEDTESTER_CONFIG_FILE": config_file}, clear=True
+            ):
+                config = LauncherConfig.from_environment()
+        self.assertEqual(config.dashboard_url, "http://127.0.0.1:8001/")
 
     def test_environment_can_select_remote_dashboard_without_credentials(self):
         with patch.dict(os.environ, {

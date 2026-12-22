@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Edson Angelo Carara
 
 ARG TARGETARCH
-FROM python:3.14.11-alpine3.25@sha256:a5d0bf95b38e0fdbba2cc10f5097c6eb5ba679d9dd2272f8888c3169fe43182d AS python-runtime
+FROM python:3.15.2-alpine3.25@sha256:1142f8d998f17781f98d18136dfa8f0793e30694ef1d495f3b64490b0efc570c AS python-runtime
 
 FROM python-runtime AS busybox-backport
 COPY docker/busybox/ /build/busybox/

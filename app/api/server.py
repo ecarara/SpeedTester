@@ -19,6 +19,7 @@ import csv
 import json
 import io
 import os
+import re
 import time
 from collections import defaultdict, deque
 from threading import Lock
@@ -26,16 +27,12 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-import matplotlib
-
-matplotlib.use("Agg")  # headless backend
-import matplotlib.dates as mdates
-import matplotlib.pyplot as plt
 import pandas as pd
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from api.chart import render_png
 from api.store import SampleStore
 from api.network_map import build_network_map
 from api import auth
@@ -47,6 +44,12 @@ from shared.version import APP_VERSION
 
 settings = load_settings()
 store = SampleStore(settings.db_path)
+
+# Short-lived in-memory cache for the rendered chart. The dashboard polls
+# frequently; regenerating the PNG with matplotlib on every poll is wasteful.
+_CHART_CACHE_TTL_SECONDS = 30
+_chart_cache: dict = {}
+_chart_cache_lock = Lock()
 
 UTC_ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 UTC_OFFSET_SUFFIX = "+00:00"
@@ -74,31 +77,6 @@ except Exception:  # pragma: no cover - defensive
 
 
 @app.middleware("http")
-async def api_rate_limit(request: Request, call_next):
-    """Bound unauthenticated API abuse in this single-process service."""
-    if request.url.path.startswith("/api/"):
-        now = time.monotonic()
-        client = request.client.host if request.client else "unknown"
-        with _rate_limit_lock:
-            if not allow_request(_rate_limit_buckets, client, now,
-                                 settings.api_rate_limit_per_minute,
-                                 settings.api_rate_limit_max_clients):
-                return JSONResponse(
-                    {"detail": "rate limit exceeded"},
-                    status_code=429,
-                    headers={"Retry-After": "60"},
-                )
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "no-referrer")
-    response.headers.setdefault(
-        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
-    )
-    return response
-
-
-@app.middleware("http")
 async def session_access(request: Request, call_next):
     identity = auth.principal(request, settings, store)
     request.state.identity = identity
@@ -117,6 +95,37 @@ async def session_access(request: Request, call_next):
     response = await call_next(request)
     if protected or path.startswith('/api/auth/'):
         response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.middleware("http")
+async def api_rate_limit(request: Request, call_next):
+    """Bound unauthenticated API abuse in this single-process service."""
+    if not settings.api_require_login:
+        hosts = [value for name, value in request.scope['headers'] if name.lower() == b'host']
+        match = re.fullmatch(rb'(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?',
+                             hosts[0], re.IGNORECASE) if len(hosts) == 1 else None
+        if not match or (match.group(1) and not 1 <= int(match.group(1)) <= 65535):
+            return JSONResponse({'detail': 'invalid local host'}, status_code=400)
+    if request.url.path.startswith("/api/"):
+        now = time.monotonic()
+        client = request.client.host if request.client else "unknown"
+        with _rate_limit_lock:
+            if not allow_request(_rate_limit_buckets, client, now,
+                                 settings.api_rate_limit_per_minute,
+                                 settings.api_rate_limit_max_clients):
+                return JSONResponse(
+                    {"detail": "rate limit exceeded"},
+                    status_code=429,
+                    headers={"Retry-After": "60", "Cache-Control": "no-store"},
+                )
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
     return response
 
 
@@ -372,7 +381,9 @@ def _json_export(filters, ceiling):
 
 
 def _csv_escape(value):
-    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+    if isinstance(value, str) and (
+        value.startswith(('\t', '\r', '\n')) or value.lstrip().startswith(FORMULA_PREFIXES)
+    ):
         return "'" + value
     return value
 
@@ -731,55 +742,25 @@ def api_chart(
     runner: Optional[str] = Query(None, description="Filter chart by runner"),
 ):
     """Return a PNG chart of download & upload speeds over the last 24h."""
+    key = (local_date, runner)
+    now = time.monotonic()
+    with _chart_cache_lock:
+        cached = _chart_cache.get(key)
+        if cached and now - cached[0] < _CHART_CACHE_TTL_SECONDS:
+            return Response(
+                content=cached[1],
+                media_type="image/png",
+                headers={"Cache-Control": "private, max-age=30"},
+            )
     rows = store.query_samples(**_query_filters(local_date, None, None, runner))
-    fig = _build_chart(rows)
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
-    plt.close(fig)
-    buf.seek(0)
-    data = buf.read()
-    return Response(content=data, media_type="image/png")
-
-
-def _build_chart(rows: list):
-    if not rows:
-        fig, ax = plt.subplots(figsize=(12, 5))
-        ax.text(0.5, 0.5, "No data yet", ha="center", va="center", fontsize=14)
-        ax.set_axis_off()
-        return fig
-
-    df = pd.DataFrame(rows)
-    df["started_at"] = pd.to_datetime(df["started_at"], utc=True)
-    df = df.sort_values("started_at").reset_index(drop=True)
-
-    # Focus on the last 24h if there is more than a day of data.
-    span_min = (df["started_at"].iloc[-1] - df["started_at"].iloc[0]).total_seconds() / 60
-    if span_min > 24 * 60:
-        cutoff = df["started_at"].iloc[-1] - pd.Timedelta(hours=24)
-        df = df[df["started_at"] >= cutoff]
-
-    fig, ax = plt.subplots(figsize=(14, 6))
-    ax.plot(df["started_at"], df["download_mbps"], marker="o", label="Download", color="#1f77b4", linewidth=2)
-    ax.plot(df["started_at"], df["upload_mbps"], marker="s", label="Upload", color="#ff7f0e", linewidth=2)
-    ax.set_ylabel("Mbps")
-    contracted = df["bandwidth_contracted_mbps"].dropna()
-    if len(contracted):
-        ax.axhline(
-            float(contracted.iloc[-1]),
-            color="#35c46b",
-            linestyle="--",
-            linewidth=1.8,
-            label=f"Contrato ({float(contracted.iloc[-1]):g} Mbps)",
-        )
-    ax.set_xlabel(f"Hora ({settings.timezone})")
-    ax.set_title("SpeedTester — download/upload versus contrato")
-    ax.legend()
-    ax.grid(True, alpha=0.3)
-    ax.xaxis.set_major_formatter(
-        mdates.DateFormatter("%H:%M", tz=ZoneInfo(settings.timezone))
+    data = render_png(rows, settings.timezone)
+    with _chart_cache_lock:
+        _chart_cache[key] = (now, data)
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=30"},
     )
-    fig.autofmt_xdate()
-    return fig
 
 
 # --- analytics helpers ------------------------------------------------------

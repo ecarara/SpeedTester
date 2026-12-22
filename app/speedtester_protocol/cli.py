@@ -144,24 +144,41 @@ def cycle(queue,*,transport=None,runner=None,now=None,clock=time.time):
         agent.schedule_slot={"local_date":slot["date"],"quadrant":slot["quadrant"],"index":slot["index"]}
     attempt_id=None
     try:
-        if config.get("target_mode")=="automatic":
-            from .targets import automatic_runner
-            execute=automatic_runner(
-                client, credentials.bundle.client_id, runner,
-                profile=Profile.model_validate(config["profile"]),
-            )
-        else:
-            execute=runner or IperfRunner(config["host"],config["port"])
-        def validate(grant):
-            moment=int(clock())
-            if not slot["at"]<=moment<=slot["deadline"] or moment+(grant.max_duration_ms+999)//1000+60>slot["end_at"]:
-                raise ProtocolError("schedule_slot_expired")
-            guard=getattr(execute,"__dict__",{}).get("validate_grant")
-            if guard:guard(grant)
-        attempt_id=agent.run_once(slot_guard(execute,validate))
-        return "attempt_completed"
+        outcome,attempt_id=run_slot(config,client,credentials,agent,slot,runner,clock)
+        return outcome
     finally:
         schedule.finish(slot,attempt_id=attempt_id)
+
+
+def run_slot(config,client,credentials,agent,slot,runner,clock):
+    if config.get("target_mode")=="automatic":
+        from .targets import candidate_runners
+        executes=candidate_runners(
+            client, credentials.bundle.client_id, runner,
+            profile=Profile.model_validate(config["profile"]),
+        )
+    else:
+        executes=[runner or IperfRunner(config["host"],config["port"])]
+    for index,execute in enumerate(executes):
+        try:
+            attempt_id=agent.run_once(_scheduled_runner(execute,slot,clock))
+            return "attempt_completed",attempt_id
+        except ProtocolError as exc:
+            # A busy public target is retried once on the next signed target.
+            if exc.code!="target_busy" or index==len(executes)-1:
+                raise
+    return "synchronized",None
+
+
+def _scheduled_runner(execute,slot,clock):
+    def validate(grant):
+        moment=int(clock())
+        if not slot["at"]<=moment<=slot["deadline"] or moment+(grant.max_duration_ms+999)//1000+60>slot["end_at"]:
+            raise ProtocolError("schedule_slot_expired")
+        guard=getattr(execute,"__dict__",{}).get("validate_grant")
+        if guard:
+            guard(grant)
+    return slot_guard(execute,validate)
 
 
 def arguments(argv):

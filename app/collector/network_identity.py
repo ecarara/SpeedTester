@@ -20,9 +20,15 @@ from typing import Optional
 
 
 DEFAULT_CACHE_SECONDS = 6 * 60 * 60
+# Circuit breaker: after this many consecutive lookup failures, stop hitting
+# the provider for CIRCUIT_OPEN_SECONDS so slots do not pay a timeout each.
+CIRCUIT_FAILURE_THRESHOLD = 3
+CIRCUIT_OPEN_SECONDS = 15 * 60
 _cache_lock = threading.Lock()
 _cached_identity: Optional[dict] = None
 _cached_at = 0.0
+_consecutive_failures = 0
+_circuit_open_until = 0.0
 
 
 def resolve_network_identity(
@@ -38,7 +44,7 @@ def resolve_network_identity(
     values with each sample gives historical results a stable snapshot while
     avoiding an external request on every scheduled measurement.
     """
-    global _cached_identity, _cached_at
+    global _cached_identity, _cached_at, _consecutive_failures, _circuit_open_until
     now = time.monotonic()
     with _cache_lock:
         if not force and _cached_identity is not None and now - _cached_at < cache_seconds:
@@ -46,6 +52,19 @@ def resolve_network_identity(
             if isp_hint and not result.get("isp"):
                 result["isp"] = isp_hint
             return result
+        if _circuit_open_until and now < _circuit_open_until:
+            return {
+                "public_ip": None,
+                "country": None,
+                "country_code": None,
+                "city": None,
+                "isp": isp_hint,
+                "isp_organization": None,
+                "asn": None,
+                "isp_source": None,
+                "isp_confidence": None,
+                "isp_observed_at": None,
+            }
 
     fields = "success,ip,country,country_code,region,city,latitude,longitude,connection.isp,connection.org,connection.asn"
     result = {
@@ -90,17 +109,25 @@ def resolve_network_identity(
         )
     except Exception:
         # Metadata enrichment must never interfere with the measurement path.
+        with _cache_lock:
+            _consecutive_failures += 1
+            if _consecutive_failures >= CIRCUIT_FAILURE_THRESHOLD:
+                _circuit_open_until = time.monotonic() + CIRCUIT_OPEN_SECONDS
         return result
 
     with _cache_lock:
         _cached_identity = deepcopy(result)
         _cached_at = time.monotonic()
+        _consecutive_failures = 0
+        _circuit_open_until = 0.0
     return result
 
 
 def clear_network_identity_cache() -> None:
     """Clear the process-local cache; intended for tests and diagnostics."""
-    global _cached_identity, _cached_at
+    global _cached_identity, _cached_at, _consecutive_failures, _circuit_open_until
     with _cache_lock:
         _cached_identity = None
         _cached_at = 0.0
+        _consecutive_failures = 0
+        _circuit_open_until = 0.0

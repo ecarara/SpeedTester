@@ -7,6 +7,10 @@
         "name": "grype_0.120.1_linux_amd64.tar.gz",
         "sha256": "0a9ee97ef5ae2ee953b0a80098105052e846cdbe319a57d808b519c33cd1343d"
       },
+      "Linux-aarch64": {
+        "name": "grype_0.120.1_linux_arm64.tar.gz",
+        "sha256": "29f47391dc283aa79fcc38e65224cd61f64dec0ecfd0db7074128ebf8ff23514"
+      },
       "Darwin-arm64": {
         "name": "grype_0.120.1_darwin_arm64.tar.gz",
         "sha256": "cf97957fa467d25575ec2cc3228289f391ea51cf88b9cffc5f83dc03d4cbc732"

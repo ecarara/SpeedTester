@@ -5,7 +5,8 @@ mesmo commit de `main`. Falhas ou evidências ausentes impedem a atualização.
 
 | Controle | Execução | Bloqueio |
 | --- | --- | --- |
-| Grype | API, collector e backup; PR em amd64, publicação em amd64 e arm64 | Todas as Critical e High com correção disponível |
+| Grype | API, collector e backup em AMD64 e ARM64 no PR e na publicação | Todas as Critical e High com correção disponível |
+| CLI do SQLite | Imagens da API, collector e backup em AMD64 e ARM64 no PR e antes da assinatura | Presença da CLI nativa do SQLite |
 | Conftest | Compose normalizado no CI e configuração final no host | Violação de política |
 | ZAP ativo | API descartável no GitHub Actions, com OpenAPI autenticado | Alertas High e falhas de execução |
 | Attestation | Cada digest antes de executar a imagem no staging | Proveniência inválida, ausente ou de outro commit/workflow |
@@ -17,13 +18,20 @@ significa ausência de vulnerabilidades. `scripts/check_image_report.py` aplica
 a política aprovada e exige evidência de banco de vulnerabilidades válido.
 Relatórios e resumos do CI ficam como artifacts por 14 dias.
 
+A checagem da CLI do SQLite é independente do Grype. Ela verifica o pacote
+Alpine, os comandos disponíveis e a presença de arquivos `sqlite3` nas
+localizações de binários e da aplicação. A biblioteca `sqlite-libs` atende
+ao SQLite do Python e pode permanecer na imagem. O
+[CVE-2026-119586 é específico da CLI nativa do SQLite](https://www.sqlite.org/cves.html)
+e pode aparecer no JSON do Grype associado à biblioteca por correspondência
+de CPE. A [evidência dos backports do BusyBox](../docker/busybox/README.md)
+também fica registrada fora do relatório do scanner.
+
 Exceções são pontuais, nomeadas e temporárias. Cada entrada em `EXEMPTIONS`
 declara o pacote, a correção upstream que a remove e uma data-limite; depois
 dessa data o gate ignora a exceção de propósito, então ela não pode sobreviver
 ao conserto. O resumo do CI lista as exceções aplicadas e as expiradas. A
-primeira entrada cobre apenas `CVE-2026-119170` em `python`, enquanto nenhuma
-imagem oficial traz o 3.14.11 (PEP 745: 2026-12-01); ela deve ser removida
-assim que o digest da imagem for atualizado.
+exceção de `CVE-2026-119170` foi retirada com a adoção da imagem Python 3.14.11.
 
 O Conftest exige filesystem somente leitura, limites de memória/CPU/processos,
 `no-new-privileges`, descarte de capabilities e UID 10001 na API e collector.

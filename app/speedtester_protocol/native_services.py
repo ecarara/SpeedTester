@@ -373,9 +373,11 @@ def backup_state(layout):
     destination.mkdir(mode=0o700, parents=True)
     if layout.system == "Windows":
         windows_acl(destination, apply=True, directory=True)
-    with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as source:
-        with closing(sqlite3.connect(destination / INDEX_FILENAME)) as target:
-            source.backup(target)
+    with (
+        closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as source,
+        closing(sqlite3.connect(destination / INDEX_FILENAME)) as target,
+    ):
+        source.backup(target)
     shutil.copyfile(directory / STORAGE_KEY_FILENAME, destination / STORAGE_KEY_FILENAME)
     for path in destination.iterdir():
         path.chmod(0o600)
@@ -412,7 +414,7 @@ def read_request(path):
         raise ValueError(INVALID_NATIVE_REQUEST)
     request = json.loads(raw)
     if (set(request) != {"operation", "control_key", "purge"}
-            or request["operation"] not in ("install", "repair", "uninstall")
+            or request["operation"] not in ("install", "repair", "upgrade", "uninstall")
             or type(request["purge"]) is not bool or not isinstance(request["control_key"], str)
             or len(request["control_key"]) != 64):
         raise ValueError(INVALID_NATIVE_REQUEST)
@@ -469,13 +471,12 @@ def _prepare_maintenance_state(layout, operation):
         from .queue import EncryptedQueue
         cipher = object.__new__(EncryptedQueue)
         cipher.key = (layout.state / "queue/storage.key").read_bytes()
-        with closing(sqlite3.connect(database)) as connection:
-            with connection:
-                if operation == "repair":
-                    connection.execute("INSERT OR REPLACE INTO state VALUES(?,?)",
-                        ("desktop:measurements_enabled", cipher.seal(False, "desktop:measurements_enabled")))
+        with closing(sqlite3.connect(database)) as connection, connection:
+            if operation == "repair":
                 connection.execute("INSERT OR REPLACE INTO state VALUES(?,?)",
-                    ("desktop:upgrade_pending", cipher.seal(True, "desktop:upgrade_pending")))
+                    ("desktop:measurements_enabled", cipher.seal(False, "desktop:measurements_enabled")))
+            connection.execute("INSERT OR REPLACE INTO state VALUES(?,?)",
+                ("desktop:upgrade_pending", cipher.seal(True, "desktop:upgrade_pending")))
 
 
 def _stage_runtime(source, staged, layout, control_key, existing):
@@ -555,6 +556,11 @@ def _installation_transaction(layout, source, request):
     return existing, staged, previous
 
 
+def maintenance_operation(operation):
+    """Upgrades keep the participant's choice; repairs pause for review."""
+    return "install" if operation == "upgrade" else operation
+
+
 def native_operation(request):
     layout = native_layout()
     require_admin()
@@ -571,7 +577,9 @@ def native_operation(request):
             shutil.rmtree(layout.state)
         return {"ok": True, "reboot_required": reboot, "data_preserved": not request["purge"], "central_revocation": "not_requested"}
     if existing:
-        _prepare_maintenance_state(layout, request["operation"])
+        # A package upgrade must keep the participant's previous choice; only
+        # an explicit repair pauses the schedule for review.
+        _prepare_maintenance_state(layout, maintenance_operation(request["operation"]))
     # Install from a separate downloaded bundle. Never mutate the running GUI's
     # own directory or overwrite a runtime that Windows is still mapping.
     layout.runtime.parent.mkdir(parents=True, exist_ok=True)

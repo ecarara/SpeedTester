@@ -10,10 +10,10 @@ RUN /bin/sh /build/busybox/build.sh && cp /build/busybox/install.sh /out/install
 FROM python-runtime AS iperf-builder
 RUN apk upgrade --no-cache \
     && apk add --no-cache build-base openssl-dev pkgconf linux-headers
-ADD --checksum=sha256:1c0d0fb02c52626111d6e132db80edfbf27bbaff8bd9245df2a371dcb0b35a92 \
-    https://github.com/esnet/iperf/releases/download/3.22/iperf-3.22.tar.gz /tmp/iperf.tar.gz
+ADD --checksum=sha256:b9c1cc6c7e16152e0fff7921bd3a88d9d242c4670edf4df6ef815e89d9b260a4 \
+    https://github.com/esnet/iperf/releases/download/3.22.2/iperf-3.22.2.tar.gz /tmp/iperf.tar.gz
 RUN tar -xzf /tmp/iperf.tar.gz -C /tmp \
-    && cd /tmp/iperf-3.22 \
+    && cd /tmp/iperf-3.22.2 \
     && ./configure --disable-shared --enable-static --without-sctp --with-openssl=/usr \
     && make -j2
 
@@ -37,8 +37,8 @@ RUN apk upgrade --no-cache \
 RUN --mount=type=bind,from=busybox-backport,source=/out,target=/tmp/busybox-backport \
     /bin/sh /tmp/busybox-backport/install.sh /tmp/busybox-backport
 
-COPY --from=iperf-builder /tmp/iperf-3.22/src/iperf3 /usr/local/bin/iperf3
-COPY --from=iperf-builder /tmp/iperf-3.22/LICENSE /usr/share/doc/iperf3/LICENSE
+COPY --from=iperf-builder /tmp/iperf-3.22.2/src/iperf3 /usr/local/bin/iperf3
+COPY --from=iperf-builder /tmp/iperf-3.22.2/LICENSE /usr/share/doc/iperf3/LICENSE
 
 WORKDIR /app
 COPY app/requirements.txt /app/requirements.txt

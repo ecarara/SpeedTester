@@ -55,6 +55,14 @@ from typing import Iterable, List, Optional
 from speedtester_protocol.quadrants import MIN_SLOT_GAP_SECONDS
 
 SCHEMA_VERSION = 12
+
+# Versioned migration registry. DB_SCHEMA + _migrate_samples/_migrate_slots
+# form the baseline (v12): they create all tables and add any missing columns
+# idempotently, so a fresh database reaches v12 in one pass. Future schema
+# changes must be added here as (version, callable) entries, applied in
+# ascending order by _apply_migrations, which records the version in
+# schema_meta after each step. Never edit entries already shipped.
+MIGRATIONS: list[tuple[int, object]] = []
 WRITE_TRANSACTION = "BEGIN IMMEDIATE"
 LEGACY_SCHEDULE_SEPARATION_SECONDS = 10 * 60
 UTC_ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -366,6 +374,7 @@ class SampleStore:
                 "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', ?)",
                 (str(SCHEMA_VERSION),),
             )
+            self._apply_migrations(conn)
         self.close()
 
     @staticmethod
@@ -414,6 +423,31 @@ class SampleStore:
         ):
             if name not in existing:
                 conn.execute(f"ALTER TABLE measurement_slots ADD COLUMN {name} {sql_type}")
+
+    @staticmethod
+    def _apply_migrations(conn: sqlite3.Connection) -> None:
+        """Apply registered migrations newer than the recorded schema version.
+
+        Each migration runs in its own immediate transaction and the new
+        version is recorded before moving on, so a crash mid-migration
+        leaves the database at the last completed version.
+        """
+        row = conn.execute(
+            "SELECT value FROM schema_meta WHERE key='version'"
+        ).fetchone()
+        current = int(row[0]) if row else 0
+        for version, migrate in sorted(MIGRATIONS, key=lambda item: item[0]):
+            if version <= current:
+                continue
+            if not conn.in_transaction:
+                conn.execute(WRITE_TRANSACTION)
+            migrate(conn)
+            conn.execute(
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('version', ?)",
+                (str(version),),
+            )
+            conn.commit()
+            current = version
 
     # --- connection handling -------------------------------------------------
     def _connect(self) -> sqlite3.Connection:

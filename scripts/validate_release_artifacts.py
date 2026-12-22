@@ -174,6 +174,18 @@ def validate_agent_package(path: Path) -> None:
     )
 
 
+def validate_native_source(artifact: Path) -> None:
+    """Validate the pinned native source archive used by release builds."""
+    pins = json.loads(
+        (Path(__file__).resolve().parents[1] / "security/iperf3.json").read_text()
+    )["windows_source"]
+    if (
+        artifact.name != pins["url"].rsplit("/", 1)[1]
+        or sha256(artifact) != pins["sha256"]
+    ):
+        raise ValueError("native source archive checksum mismatch")
+
+
 def validate_artifact(artifact: Path) -> None:
     """Dispatch validation for one supported release artifact."""
     if artifact.name.startswith("speedtester-agent-") and artifact.name.endswith(
@@ -185,14 +197,7 @@ def validate_artifact(artifact: Path) -> None:
     ):
         validate_agent_bundle(artifact)
     elif artifact.name.endswith(".src.tar.zst"):
-        pins = json.loads(
-            (Path(__file__).resolve().parents[1] / "security/iperf3.json").read_text()
-        )["windows_source"]
-        if (
-            artifact.name != pins["url"].rsplit("/", 1)[1]
-            or sha256(artifact) != pins["sha256"]
-        ):
-            raise ValueError("native source archive checksum mismatch")
+        validate_native_source(artifact)
     elif artifact.name.endswith(".tar.gz"):
         validate_source_archive(artifact)
     elif artifact.name.endswith(".spdx.json"):

@@ -283,7 +283,7 @@ class MachinePolicy(StrictModel):
     timezone: str = Field(min_length=1, max_length=100)
     seed: Digest
     format: Literal["quadrants-server-v1"] = "quadrants-server-v1"
-    timezone_database: Literal["2026.5"] = "2026.5"
+    timezone_database: Literal["2026.6"] = "2026.6"
     tests_per_quadrant: Literal[2] = 2
     tests_per_day: Literal[8] = 8
 

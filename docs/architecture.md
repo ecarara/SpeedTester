@@ -30,6 +30,11 @@ Componentes confirmados no código:
 
 ## Arquitetura-alvo
 
+> **Status:** desenho de evolução. Sensores de energia/UPS e diagnóstico
+> gateway/DNS/HTTPS **não estão implementados** — hoje a classificação de
+> falta de energia é manual (ver `requirements.md`). Não tratar este diagrama
+> como comportamento atual.
+
 ```text
                            ┌─────────────────────┐
                            │ scheduler de slots  │

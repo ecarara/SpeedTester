@@ -113,7 +113,10 @@ def build(smoke=True):
         result=subprocess.run(["git","rev-parse","HEAD"],capture_output=True,text=True,cwd=ROOT)
         revision=result.stdout.strip() if result.returncode==0 else "source"
     sys.path.insert(0,str(ROOT/"app"))
-    from speedtester_protocol.version import CLIENT_VERSION, RELEASE_VERSION
+    from speedtester_protocol.version import CLIENT_VERSION, RELEASE_VERSION as _RELEASE_VERSION
+    # The release workflow passes the tag version; never bake a stale
+    # hardcoded release into a tagged build.
+    RELEASE_VERSION = os.environ.get("APP_VERSION") or _RELEASE_VERSION
     launcher.write_text("from speedtester_protocol.version import set_build_revision\nset_build_revision("+repr(revision)+")\nfrom speedtester_protocol.desktop_entry import main\nraise SystemExit(main())\n")
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
         "--collect-all", "tzdata", "--name", "SpeedTesterClient", "--paths", str(ROOT / "app"),

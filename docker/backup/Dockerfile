@@ -19,10 +19,10 @@ RUN /bin/sh /build/busybox/build.sh && cp /build/busybox/install.sh /out/install
 FROM python-runtime AS ssh-builder
 RUN apk upgrade --no-cache \
     && apk add --no-cache build-base openssl-dev zlib-dev pkgconf linux-headers
-ADD --checksum=sha256:9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b \
-    https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz /tmp/openssh.tar.gz
+ADD --checksum=sha256:16f91007ae0b9730bafaa2d5f2ecf085e03e815d2c4283c325b4bfbb20d12460 \
+    https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.7p1.tar.gz /tmp/openssh.tar.gz
 RUN tar -xzf /tmp/openssh.tar.gz -C /tmp \
-    && cd /tmp/openssh-10.6p2 \
+    && cd /tmp/openssh-10.7p1 \
     && ./configure --prefix=/usr/local --without-pam --without-kerberos5 --without-libedit \
     && make -j2 ssh scp
 
@@ -38,8 +38,8 @@ RUN python -m pip uninstall -y setuptools wheel pip
 
 COPY --from=age-builder /out/age /out/age-keygen /usr/local/bin/
 COPY --from=age-builder /go/pkg/mod/filippo.io/age@v1.4.0/LICENSE /usr/share/doc/age/LICENSE
-COPY --from=ssh-builder /tmp/openssh-10.6p2/ssh /tmp/openssh-10.6p2/scp /usr/local/bin/
-COPY --from=ssh-builder /tmp/openssh-10.6p2/LICENCE /usr/share/doc/openssh/LICENCE
+COPY --from=ssh-builder /tmp/openssh-10.7p1/ssh /tmp/openssh-10.7p1/scp /usr/local/bin/
+COPY --from=ssh-builder /tmp/openssh-10.7p1/LICENCE /usr/share/doc/openssh/LICENCE
 
 COPY scripts/backup.sh scripts/restore.py scripts/check_restore.py scripts/export_backup.py /opt/speedtester-scripts/
 RUN chmod 0755 /opt/speedtester-scripts/backup.sh

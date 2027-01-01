@@ -1,7 +1,7 @@
 # Public community runtime pins, independently installable from the standalone app.
 pydantic==2.14.4
 pydantic-core==2.50.5
-annotated-types==0.8.0
+annotated-types==0.9.0
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 cryptography==51.0.1
